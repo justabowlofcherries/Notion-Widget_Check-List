@@ -103,31 +103,89 @@
       gap: 12px;
       width: 100%;
       position: relative;
-      transition: transform 0.18s ease;
+      border-radius: 6px;
+      transition: transform 0.18s ease, opacity 0.15s ease, background-color 0.15s ease;
     }
 
-    /* 좌측 체크박스 + 텍스트 영역 */
+    /* 드래그 중인 원본 항목 시각적 피드백 */
+    .checklist-item.is-dragging {
+      opacity: 0.42;
+      background-color: #f4f4f5;
+    }
+
+    /* 드롭 위치 표시선 (상단 / 하단) */
+    .checklist-item.drop-above::before,
+    .checklist-item.drop-below::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background-color: #181311;
+      border-radius: 2px;
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    .checklist-item.drop-above::before {
+      top: -6px;
+    }
+
+    .checklist-item.drop-below::after {
+      bottom: -6px;
+    }
+
+    /* 터치 드래그 시 따라다니는 플로팅 클론 */
+    .drag-ghost {
+      position: fixed;
+      pointer-events: none;
+      z-index: 9999;
+      background-color: #ffffff;
+      border: 1px solid #222222;
+      border-radius: 8px;
+      padding: 4px 10px;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.14);
+      opacity: 0.92;
+    }
+
+    /* 좌측 체크박스 + 텍스트 영역 (드래그 핸들 역할) */
     .item-left {
       display: flex;
       align-items: flex-start;
       gap: 13px;
       flex: 1;
       min-width: 0; /* 줄바꿈 및 말줄임 계산 안정화 */
+      cursor: grab;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    .item-left:active {
+      cursor: grabbing;
+    }
+
+    /* 수정 중일 때는 텍스트 드래그/선택이 자유롭도록 커서 및 선택 복원 */
+    .checklist-item.is-editing .item-left {
+      cursor: default;
+      user-select: text;
+      -webkit-user-select: text;
+      touch-action: auto;
     }
 
     /* 커스텀 사각 체크박스 (시안 비율 반영) */
     .custom-checkbox {
       appearance: none;
       -webkit-appearance: none;
-      width: 19px;
-      height: 19px;
-      min-width: 19px;
+      width: 18px;
+      height: 18px;
+      min-width: 18px;
       border: 1.2px solid #222222;
       border-radius: 3px;
       background-color: #ffffff;
-      cursor: pointer;
+      cursor: grab;
       /* 첫 줄 텍스트(25pt 행간)와 수직 중앙 정렬 */
-      margin-top: 7px;
+      margin-top: 7.5px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -158,7 +216,33 @@
       color: #222222;
       word-break: keep-all;
       overflow-wrap: break-word;
-      cursor: default;
+      cursor: inherit;
+    }
+
+    /* 실제 텍스트 스팬 (형광펜 하이라이트가 줄바꿈에 맞춰 깔끔하게 적용되도록 inline 처리) */
+    .item-text {
+      display: inline;
+      line-height: 25pt;
+      padding: 2px 3px;
+      border-radius: 3px;
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    /* 중요 메모 강조: 노란색 형광펜 불투명도 50% */
+    .checklist-item.is-important .item-text {
+      background-color: rgba(255, 240, 0, 0.5);
+    }
+
+    /* 완료된 항목 스타일 */
+    .checklist-item.is-completed .item-text {
+      text-decoration: line-through;
+      color: #9ca3af;
+    }
+
+    .checklist-item.is-completed.is-important .item-text {
+      background-color: rgba(255, 240, 0, 0.25);
     }
 
     /* 실제 텍스트 스팬 (형광펜 하이라이트가 줄바꿈에 맞춰 깔끔하게 적용되도록 inline 처리) */
@@ -384,6 +468,9 @@
       // 상태 관리
       let items = loadItems();
       let editingId = null;
+      let draggedId = null;
+      let dropTargetId = null;
+      let dropPosition = null; // 'above' | 'below'
 
       // DOM 요소 참조
       const checklistContainer = document.getElementById('checklistContainer');
@@ -480,9 +567,73 @@
           if (isEditing) li.classList.add('is-editing');
           li.dataset.id = item.id;
 
+          // HTML5 드래그 앤 드롭 (수정 모드가 아닐 때만 활성화)
+          li.draggable = !isEditing;
+
+          li.addEventListener('dragstart', (e) => {
+            if (isEditing) {
+              e.preventDefault();
+              return;
+            }
+            // 우측 액션 버튼에서 시작된 드래그 방지
+            if (e.target && e.target.closest('.item-actions')) {
+              e.preventDefault();
+              return;
+            }
+            draggedId = item.id;
+            li.classList.add('is-dragging');
+            if (e.dataTransfer) {
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('text/plain', item.id);
+            }
+          });
+
+          li.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            if (!draggedId || draggedId === item.id) return;
+
+            const rect = li.getBoundingClientRect();
+            const offsetY = e.clientY - rect.top;
+            const pos = offsetY < rect.height / 2 ? 'above' : 'below';
+
+            if (dropTargetId !== item.id || dropPosition !== pos) {
+              clearDropIndicators();
+              dropTargetId = item.id;
+              dropPosition = pos;
+              li.classList.add(pos === 'above' ? 'drop-above' : 'drop-below');
+            }
+          });
+
+          li.addEventListener('dragleave', (e) => {
+            if (!li.contains(e.relatedTarget)) {
+              li.classList.remove('drop-above', 'drop-below');
+              if (dropTargetId === item.id) {
+                dropTargetId = null;
+                dropPosition = null;
+              }
+            }
+          });
+
+          li.addEventListener('drop', (e) => {
+            e.preventDefault();
+            if (draggedId && dropTargetId && draggedId !== dropTargetId) {
+              reorderItems(draggedId, dropTargetId, dropPosition);
+            }
+            resetDragState();
+          });
+
+          li.addEventListener('dragend', () => {
+            resetDragState();
+          });
+
           // 좌측 영역 (체크박스 + 텍스트 또는 수정 입력창)
           const leftDiv = document.createElement('div');
           leftDiv.className = 'item-left';
+
+          // 모바일 및 터치 환경을 위한 터치 드래그 앤 드롭 지원
+          if (!isEditing) {
+            attachTouchDrag(leftDiv, li, item.id);
+          }
 
           const checkbox = document.createElement('input');
           checkbox.type = 'checkbox';
@@ -587,6 +738,125 @@
           li.appendChild(actionsDiv);
           checklistContainer.appendChild(li);
         });
+      }
+
+      // 드롭 인디케이터 초기화
+      function clearDropIndicators() {
+        document.querySelectorAll('.checklist-item').forEach((el) => {
+          el.classList.remove('drop-above', 'drop-below');
+        });
+      }
+
+      // 드래그 상태 초기화
+      function resetDragState() {
+        draggedId = null;
+        dropTargetId = null;
+        dropPosition = null;
+        document.querySelectorAll('.checklist-item').forEach((el) => {
+          el.classList.remove('is-dragging', 'drop-above', 'drop-below');
+        });
+      }
+
+      // 드래그 앤 드롭 순서 재정렬 및 저장
+      function reorderItems(sourceId, targetId, position) {
+        const sourceIndex = items.findIndex((i) => i.id === sourceId);
+        if (sourceIndex === -1) return;
+
+        const [movedItem] = items.splice(sourceIndex, 1);
+        let targetIndex = items.findIndex((i) => i.id === targetId);
+        if (targetIndex === -1) {
+          items.splice(sourceIndex, 0, movedItem);
+          return;
+        }
+
+        if (position === 'below') {
+          targetIndex += 1;
+        }
+
+        items.splice(targetIndex, 0, movedItem);
+        saveItems();
+        renderList();
+      }
+
+      // 터치 스크린(모바일/태블릿)용 드래그 앤 드롭 핸들러
+      function attachTouchDrag(handleEl, itemEl, id) {
+        let startY = 0;
+        let startX = 0;
+        let isTouchDragging = false;
+        let ghostEl = null;
+
+        handleEl.addEventListener('touchstart', (e) => {
+          if (e.touches.length !== 1) return;
+          startY = e.touches[0].clientY;
+          startX = e.touches[0].clientX;
+          isTouchDragging = false;
+        }, { passive: true });
+
+        handleEl.addEventListener('touchmove', (e) => {
+          if (e.touches.length !== 1) return;
+          const touch = e.touches[0];
+          const deltaY = Math.abs(touch.clientY - startY);
+          const deltaX = Math.abs(touch.clientX - startX);
+
+          // 일정 거리 이상 수직 이동 시 드래그 모드로 전환 (단순 탭/체크박스와 구분)
+          if (!isTouchDragging && deltaY > 8 && deltaY >= deltaX) {
+            isTouchDragging = true;
+            draggedId = id;
+            itemEl.classList.add('is-dragging');
+
+            const rect = itemEl.getBoundingClientRect();
+            ghostEl = itemEl.cloneNode(true);
+            ghostEl.classList.add('drag-ghost');
+            ghostEl.style.width = rect.width + 'px';
+            ghostEl.style.left = rect.left + 'px';
+            ghostEl.style.top = (touch.clientY - rect.height / 2) + 'px';
+            document.body.appendChild(ghostEl);
+          }
+
+          if (isTouchDragging) {
+            e.preventDefault();
+            if (ghostEl) {
+              ghostEl.style.top = (touch.clientY - ghostEl.offsetHeight / 2) + 'px';
+            }
+
+            // 현재 터치 좌표 아래에 있는 대상 아이템 탐색
+            const allItems = Array.from(checklistContainer.querySelectorAll('.checklist-item'));
+            clearDropIndicators();
+            dropTargetId = null;
+            dropPosition = null;
+
+            for (const targetEl of allItems) {
+              const targetItemId = targetEl.dataset.id;
+              if (!targetItemId || targetItemId === draggedId) continue;
+
+              const rect = targetEl.getBoundingClientRect();
+              if (touch.clientY >= rect.top && touch.clientY <= rect.bottom) {
+                const pos = touch.clientY < rect.top + rect.height / 2 ? 'above' : 'below';
+                dropTargetId = targetItemId;
+                dropPosition = pos;
+                targetEl.classList.add(pos === 'above' ? 'drop-above' : 'drop-below');
+                break;
+              }
+            }
+          }
+        }, { passive: false });
+
+        const finishTouchDrag = () => {
+          if (ghostEl) {
+            ghostEl.remove();
+            ghostEl = null;
+          }
+          if (isTouchDragging) {
+            if (draggedId && dropTargetId && draggedId !== dropTargetId) {
+              reorderItems(draggedId, dropTargetId, dropPosition);
+            }
+            resetDragState();
+            isTouchDragging = false;
+          }
+        };
+
+        handleEl.addEventListener('touchend', finishTouchDrag);
+        handleEl.addEventListener('touchcancel', finishTouchDrag);
       }
 
       // 새 항목 추가
