@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Notion Checklist Widget</title>
+  <!-- Pretendard Regular (400) 웹폰트 로드 -->
+  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <style>
+    /* 기본 초기화 및 Pretendard Regular 고정 */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
+      font-weight: 400;
+    }
+
+    html, body {
+      width: 100%;
+      min-height: 100vh;
+      background-color: transparent; /* 노션 라이트/다크 배경과 자연스럽게 어우러지도록 투명 처리 */
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 12px;
+      color: #222222;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* 위젯 전체 래퍼 (상단/하단 장식 패턴 + 메인 카드) */
+    .widget-wrapper {
+      width: 100%;
+      max-width: 480px;
+      background-color: #ffffff;
+      border-radius: 12px;
+      padding: 10px 18px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    /* 상단 및 하단 별/십자 장식 패턴 */
+    .deco-pattern {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 8px;
+      color: #1c1917;
+      user-select: none;
+      overflow: hidden;
+    }
+
+    .deco-unit {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 11px;
+      line-height: 1;
+      letter-spacing: 2px;
+    }
+
+    .deco-dot {
+      font-size: 9px;
+      opacity: 0.85;
+    }
+
+    .deco-plus {
+      font-size: 10px;
+      opacity: 0.9;
+    }
+
+    /* 메인 체크리스트 카드 컨테이너 */
+    .widget-card {
+      width: 100%;
+      min-height: 460px;
+      background-color: #ffffff;
+      border: 1.2px solid #222222;
+      border-radius: 16px;
+      padding: 24px 22px 20px 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      margin: 6px 0;
+    }
+
+    /* 체크리스트 목록 영역 */
+    .checklist-container {
+      list-style: none;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+
+    /* 개별 체크리스트 아이템 행 */
+    .checklist-item {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      width: 100%;
+      position: relative;
+      transition: transform 0.18s ease;
+    }
+
+    /* 좌측 체크박스 + 텍스트 영역 */
+    .item-left {
+      display: flex;
+      align-items: flex-start;
+      gap: 13px;
+      flex: 1;
+      min-width: 0; /* 줄바꿈 및 말줄임 계산 안정화 */
+    }
+
+    /* 커스텀 사각 체크박스 (시안 비율 반영) */
+    .custom-checkbox {
+      appearance: none;
+      -webkit-appearance: none;
+      width: 19px;
+      height: 19px;
+      min-width: 19px;
+      border: 1.2px solid #222222;
+      border-radius: 3px;
+      background-color: #ffffff;
+      cursor: pointer;
+      /* 첫 줄 텍스트(25pt 행간)와 수직 중앙 정렬 */
+      margin-top: 7px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .custom-checkbox:checked {
+      background-color: #1c1917;
+      border-color: #1c1917;
+    }
+
+    .custom-checkbox:checked::after {
+      content: "";
+      width: 5px;
+      height: 9px;
+      border: solid #ffffff;
+      border-width: 0 1.6px 1.6px 0;
+      transform: rotate(45deg);
+      margin-bottom: 2px;
+    }
+
+    /* 텍스트 래퍼 (행간 25pt 엄격 유지) */
+    .item-text-wrap {
+      flex: 1;
+      min-width: 0;
+      font-size: 15.5px;
+      line-height: 25pt; /* 시안 요구사항: 행간 25pt 고정 */
+      color: #222222;
+      word-break: keep-all;
+      overflow-wrap: break-word;
+      cursor: default;
+    }
+
+    /* 실제 텍스트 스팬 (형광펜 하이라이트가 줄바꿈에 맞춰 깔끔하게 적용되도록 inline 처리) */
+    .item-text {
+      display: inline;
+      line-height: 25pt;
+      padding: 2px 3px;
+      border-radius: 3px;
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    /* 중요 메모 강조: 노란색 형광펜 불투명도 50% */
+    .checklist-item.is-important .item-text {
+      background-color: rgba(255, 242, 0, 0.5);
+    }
+
+    /* 완료된 항목 스타일 */
+    .checklist-item.is-completed .item-text {
+      text-decoration: line-through;
+      color: #9ca3af;
+    }
+
+    .checklist-item.is-completed.is-important .item-text {
+      background-color: rgba(255, 242, 0, 0.25);
+    }
+
+    /* 인라인 수정 입력창 (행간 25pt 유지) */
+    .edit-textarea {
+      width: 100%;
+      font-size: 15.5px;
+      line-height: 25pt;
+      color: #222222;
+      background-color: #f9fafb;
+      border: 1px solid #222222;
+      border-radius: 4px;
+      padding: 0 6px;
+      resize: none;
+      outline: none;
+      overflow: hidden;
+      display: block;
+    }
+
+    /* 우측 3개 액션 버튼 그룹 (기본 숨김, 텍스트/행 호버 시 노출) */
+    .item-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      /* 첫 줄 텍스트와 높이 맞춤 */
+      margin-top: 5.5px;
+      flex-shrink: 0;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.15s ease, visibility 0.15s ease;
+    }
+
+    /* 텍스트 또는 해당 항목 위에 마우스를 올렸을 때만 출력 */
+    .checklist-item:hover .item-actions,
+    .checklist-item:focus-within .item-actions,
+    .checklist-item.is-editing .item-actions {
+      opacity: 1;
+      visibility: visible;
+    }
+
+    /* 터치 디바이스(모바일/태블릿)에서는 터치 시 접근 가능하도록 대응 */
+    @media (hover: none) {
+      .item-actions {
+        opacity: 1;
+        visibility: visible;
+      }
+    }
+
+    /* 개별 다크 스퀘어 아이콘 버튼 */
+    .action-btn {
+      width: 22px;
+      height: 22px;
+      background-color: #181311;
+      color: #ffffff;
+      border: none;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      transition: transform 0.1s ease, background-color 0.15s ease;
+    }
+
+    .action-btn:hover {
+      background-color: #362f2d;
+      transform: translateY(-1px);
+    }
+
+    .action-btn:active {
+      transform: translateY(0);
+    }
+
+    /* 중요 버튼 활성화 시 별 아이콘 노란색 강조 */
+    .checklist-item.is-important .btn-star svg {
+      fill: #facc15;
+      color: #facc15;
+    }
+
+    /* 수정 모드일 때 저장 버튼 강조 */
+    .checklist-item.is-editing .btn-edit {
+      background-color: #3b82f6;
+    }
+
+    /* 하단 입력 폼 영역 */
+    .input-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      margin-top: auto;
+    }
+
+    .todo-input {
+      flex: 1;
+      height: 40px;
+      border: 1.2px solid #222222;
+      border-radius: 6px;
+      padding: 0 12px;
+      font-size: 14.5px;
+      color: #222222;
+      background-color: #ffffff;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .todo-input::placeholder {
+      color: #a1a1aa;
+    }
+
+    .todo-input:focus {
+      box-shadow: 0 0 0 2px rgba(24, 19, 17, 0.1);
+    }
+
+    .add-btn {
+      height: 40px;
+      padding: 0 16px;
+      background-color: #181311;
+      color: #ffffff;
+      border: none;
+      border-radius: 6px;
+      font-size: 14.5px;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background-color 0.15s ease, transform 0.1s ease;
+    }
+
+    .add-btn:hover {
+      background-color: #362f2d;
+    }
+
+    .add-btn:active {
+      transform: scale(0.98);
+    }
+
+    /* 빈 상태 안내 문구 */
+    .empty-state {
+      text-align: center;
+      color: #9ca3af;
+      font-size: 14px;
+      line-height: 25pt;
+      padding: 40px 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="widget-wrapper">
+    <!-- 상단 장식 패턴 (✦ . + . ✦) -->
+    <div class="deco-pattern" aria-hidden="true" id="topDeco"></div>
+
+    <!-- 메인 위젯 카드 -->
+    <main class="widget-card">
+      <ul class="checklist-container" id="checklistContainer"></ul>
+
+      <!-- 하단 추가 입력 바 -->
+      <form class="input-bar" id="addForm" autocomplete="off">
+        <input
+          type="text"
+          id="todoInput"
+          class="todo-input"
+          placeholder="할 일을 입력하세요..."
+          aria-label="새 체크리스트 항목 입력"
+        />
+        <button type="submit" class="add-btn">Add</button>
+      </form>
+    </main>
+
+    <!-- 하단 장식 패턴 (✦ . + . ✦) -->
+    <div class="deco-pattern" aria-hidden="true" id="bottomDeco"></div>
+  </div>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = 'notion_custom_checklist_v1';
+
+      // 시안 이미지와 동일한 초기 기본 데이터
+      const defaultItems = [
+        {
+          id: 'item-1',
+          text: '중요 메모는 색상 강조 표시 추가 불투명도 50%',
+          important: true,
+          completed: false
+        },
+        {
+          id: 'item-2',
+          text: 'Notion Update',
+          important: false,
+          completed: false
+        },
+        {
+          id: 'item-3',
+          text: '2줄 이상 넘어가면 해당 구간에서 끊고 아래 줄로 이동 행간은 25pt',
+          important: false,
+          completed: false
+        }
+      ];
+
+      // 상태 관리
+      let items = loadItems();
+      let editingId = null;
+
+      // DOM 요소 참조
+      const checklistContainer = document.getElementById('checklistContainer');
+      const addForm = document.getElementById('addForm');
+      const todoInput = document.getElementById('todoInput');
+
+      // 상단/하단 장식 패턴 렌더링
+      function renderDecorations() {
+        const unitHTML = `
+          <span class="deco-unit">
+            <span>✦</span>
+            <span class="deco-dot">·</span>
+            <span class="deco-plus">+</span>
+            <span class="deco-dot">·</span>
+          </span>
+        `;
+        const repeated = unitHTML.repeat(6) + '<span class="deco-unit"><span>✦</span></span>';
+        document.getElementById('topDeco').innerHTML = repeated;
+        document.getElementById('bottomDeco').innerHTML = repeated;
+      }
+
+      // 로컬 스토리지에서 데이터 불러오기 (중요 항목은 항상 최상단 정렬 보장)
+      function loadItems() {
+        try {
+          const saved = localStorage.getItem(STORAGE_KEY);
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (Array.isArray(parsed)) {
+              return sortItems(parsed);
+            }
+          }
+        } catch (e) {
+          console.error('로컬 스토리지 로드 오류:', e);
+        }
+        return sortItems(defaultItems);
+      }
+
+      // 로컬 스토리지에 데이터 저장
+      function saveItems() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+        } catch (e) {
+          console.error('로컬 스토리지 저장 오류:', e);
+        }
+      }
+
+      // 중요 표시된 항목을 최상단으로 유지하는 정렬 함수
+      function sortItems(list) {
+        const importantList = list.filter((item) => item.important);
+        const normalList = list.filter((item) => !item.important);
+        return [...importantList, ...normalList];
+      }
+
+      // SVG 아이콘 템플릿 (별, 플로피디스크/저장, 닫기 X)
+      const icons = {
+        star: `
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+          </svg>
+        `,
+        disk: `
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+            <polyline points="17 21 17 13 7 13 7 21"></polyline>
+            <polyline points="7 3 7 8 15 8"></polyline>
+          </svg>
+        `,
+        close: `
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        `
+      };
+
+      // 체크리스트 화면 렌더링
+      function renderList() {
+        checklistContainer.innerHTML = '';
+
+        if (items.length === 0) {
+          const emptyLi = document.createElement('li');
+          emptyLi.className = 'empty-state';
+          emptyLi.textContent = '등록된 체크리스트가 없습니다. 아래에서 새 항목을 추가해 보세요.';
+          checklistContainer.appendChild(emptyLi);
+          return;
+        }
+
+        items.forEach((item) => {
+          const isEditing = editingId === item.id;
+          const li = document.createElement('li');
+          li.className = 'checklist-item';
+          if (item.important) li.classList.add('is-important');
+          if (item.completed) li.classList.add('is-completed');
+          if (isEditing) li.classList.add('is-editing');
+          li.dataset.id = item.id;
+
+          // 좌측 영역 (체크박스 + 텍스트 또는 수정 입력창)
+          const leftDiv = document.createElement('div');
+          leftDiv.className = 'item-left';
+
+          const checkbox = document.createElement('input');
+          checkbox.type = 'checkbox';
+          checkbox.className = 'custom-checkbox';
+          checkbox.checked = item.completed;
+          checkbox.setAttribute('aria-label', '완료 체크');
+          checkbox.addEventListener('change', () => toggleComplete(item.id));
+
+          const textWrap = document.createElement('div');
+          textWrap.className = 'item-text-wrap';
+
+          if (isEditing) {
+            const textarea = document.createElement('textarea');
+            textarea.className = 'edit-textarea';
+            textarea.value = item.text;
+            textarea.rows = 1;
+
+            // 높이를 텍스트 줄 수(25pt 행간)에 맞춰 자동 조절
+            const autoResize = () => {
+              textarea.style.height = 'auto';
+              textarea.style.height = textarea.scrollHeight + 'px';
+            };
+
+            textarea.addEventListener('input', autoResize);
+            textarea.addEventListener('keydown', (e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                commitEdit(item.id, textarea.value);
+              } else if (e.key === 'Escape') {
+                editingId = null;
+                renderList();
+              }
+            });
+
+            textWrap.appendChild(textarea);
+
+            // 렌더링 직후 포커스 및 높이 맞춤
+            requestAnimationFrame(() => {
+              autoResize();
+              textarea.focus();
+              textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+            });
+          } else {
+            const textSpan = document.createElement('span');
+            textSpan.className = 'item-text';
+            textSpan.textContent = item.text;
+            // 텍스트 더블클릭 시에도 빠르게 수정 진입 가능
+            textSpan.addEventListener('dblclick', () => startEdit(item.id));
+            textWrap.appendChild(textSpan);
+          }
+
+          leftDiv.appendChild(checkbox);
+          leftDiv.appendChild(textWrap);
+
+          // 우측 3개 액션 버튼 (중요 ★ / 수정·저장 💾 / 삭제 ×)
+          const actionsDiv = document.createElement('div');
+          actionsDiv.className = 'item-actions';
+
+          // 1. 중요 토글 버튼
+          const starBtn = document.createElement('button');
+          starBtn.type = 'button';
+          starBtn.className = 'action-btn btn-star';
+          starBtn.title = item.important ? '중요 표시 해제' : '중요 표시 (상단 고정)';
+          starBtn.innerHTML = icons.star;
+          starBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleImportant(item.id);
+          });
+
+          // 2. 수정 / 저장 버튼
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'action-btn btn-edit';
+          editBtn.title = isEditing ? '수정 저장' : '내용 수정';
+          editBtn.innerHTML = icons.disk;
+          editBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (isEditing) {
+              const textarea = li.querySelector('.edit-textarea');
+              commitEdit(item.id, textarea ? textarea.value : item.text);
+            } else {
+              startEdit(item.id);
+            }
+          });
+
+          // 3. 삭제 버튼
+          const deleteBtn = document.createElement('button');
+          deleteBtn.type = 'button';
+          deleteBtn.className = 'action-btn btn-delete';
+          deleteBtn.title = '삭제';
+          deleteBtn.innerHTML = icons.close;
+          deleteBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            deleteItem(item.id);
+          });
+
+          actionsDiv.appendChild(starBtn);
+          actionsDiv.appendChild(editBtn);
+          actionsDiv.appendChild(deleteBtn);
+
+          li.appendChild(leftDiv);
+          li.appendChild(actionsDiv);
+          checklistContainer.appendChild(li);
+        });
+      }
+
+      // 새 항목 추가
+      function addItem(text) {
+        const trimmed = text.trim();
+        if (!trimmed) return;
+
+        const newItem = {
+          id: 'item-' + Date.now(),
+          text: trimmed,
+          important: false,
+          completed: false
+        };
+
+        // 일반 항목 영역의 맨 아래(중요 항목들 아래)에 추가
+        items.push(newItem);
+        items = sortItems(items);
+        saveItems();
+        renderList();
+      }
+
+      // 완료 상태 토글
+      function toggleComplete(id) {
+        items = items.map((item) =>
+          item.id === id ? { ...item, completed: !item.completed } : item
+        );
+        saveItems();
+        renderList();
+      }
+
+      // 중요 표시 토글 및 최상단 자동 이동
+      function toggleImportant(id) {
+        const targetIndex = items.findIndex((item) => item.id === id);
+        if (targetIndex === -1) return;
+
+        const targetItem = { ...items[targetIndex], important: !items[targetIndex].important };
+        const remaining = items.filter((item) => item.id !== id);
+
+        if (targetItem.important) {
+          // 중요 표시 적용 시 리스트의 제일 최상단으로 즉시 이동
+          items = [targetItem, ...remaining];
+        } else {
+          // 중요 표시 해제 시 중요 항목들 바로 아래(일반 항목 최상단)로 이동
+          const importantItems = remaining.filter((item) => item.important);
+          const normalItems = remaining.filter((item) => !item.important);
+          items = [...importantItems, targetItem, ...normalItems];
+        }
+
+        saveItems();
+        renderList();
+      }
+
+      // 수정 모드 시작
+      function startEdit(id) {
+        editingId = id;
+        renderList();
+      }
+
+      // 수정 내용 확정 저장
+      function commitEdit(id, newText) {
+        const trimmed = newText.trim();
+        if (trimmed) {
+          items = items.map((item) =>
+            item.id === id ? { ...item, text: trimmed } : item
+          );
+        }
+        editingId = null;
+        saveItems();
+        renderList();
+      }
+
+      // 항목 삭제
+      function deleteItem(id) {
+        items = items.filter((item) => item.id !== id);
+        if (editingId === id) editingId = null;
+        saveItems();
+        renderList();
+      }
+
+      // 하단 추가 폼 이벤트 바인딩
+      addForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        addItem(todoInput.value);
+        todoInput.value = '';
+        todoInput.focus();
+      });
+
+      // 초기 실행
+      renderDecorations();
+      renderList();
+    })();
+  </script>
+</body>
+</html>
